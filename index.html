@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e293b">
-  <title>Bíblia & Notas PWA</title>
+  <title>Bíblia & Notas Offline</title>
   <style>
     :root {
       --bg: #f8fafc;
@@ -13,6 +13,7 @@
       --muted: #64748b;
       --border: #e2e8f0;
       --primary: #2563eb;
+      --success: #16a34a;
       --hl-yellow: #fef08a;
       --hl-green: #bbf7d0;
       --hl-blue: #bfdbfe;
@@ -25,13 +26,14 @@
       --muted: #94a3b8;
       --border: #334155;
       --primary: #3b82f6;
+      --success: #22c55e;
       --hl-yellow: #854d0e;
       --hl-green: #166534;
       --hl-blue: #1e40af;
       --hl-pink: #9d174d;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); line-height: 1.6; padding-bottom: 80px; transition: background 0.2s, color 0.2s; }
+    body { background: var(--bg); color: var(--text); line-height: 1.65; padding-bottom: 80px; transition: background 0.2s, color 0.2s; }
     header {
       background: var(--surface); border-bottom: 1px solid var(--border);
       padding: 12px 16px; position: sticky; top: 0; z-index: 10;
@@ -43,9 +45,29 @@
       background: var(--bg); color: var(--text); font-size: 14px;
     }
     button { cursor: pointer; font-weight: 500; transition: opacity 0.2s; }
-    button:hover { opacity: 0.85; }
+    button:hover:not(:disabled) { opacity: 0.85; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.primary { background: var(--primary); color: #fff; border: none; }
-    main { max-width: 760px; margin: 20px auto; padding: 0 16px; }
+    button.offline-btn { background: var(--success); color: #fff; border: none; }
+    main { max-width: 760px; margin: 16px auto; padding: 0 16px; }
+    
+    /* Barra de Sincronização Offline */
+    .offline-banner {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 14px; margin-bottom: 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .offline-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .progress-bar {
+      width: 100%; height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; display: none;
+    }
+    .progress-fill { height: 100%; background: var(--success); width: 0%; transition: width 0.2s; }
+    .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 99px; font-weight: 600;
+      background: var(--border); color: var(--text);
+    }
+    .badge.ready { background: var(--hl-green); color: #052e16; }
+
     .tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
     .tab-btn { background: transparent; border: none; color: var(--muted); padding: 6px 12px; }
     .tab-btn.active { color: var(--primary); font-weight: 700; border-bottom: 2px solid var(--primary); border-radius: 0; }
@@ -69,7 +91,6 @@
       background: var(--surface); padding: 6px 10px; border-left: 3px solid var(--primary);
       border-radius: 4px;
     }
-    /* Modal de Ação */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0,0,0,0.5);
       display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
@@ -83,6 +104,7 @@
     .color-picker { display: flex; gap: 10px; align-items: center; }
     .swatch {
       width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer;
+      display: flex; align-items: center; justify-content: center; font-size: 12px;
     }
     .swatch.selected { border-color: var(--text); transform: scale(1.1); }
     textarea { width: 100%; min-height: 100px; resize: vertical; }
@@ -111,6 +133,21 @@
 </header>
 
 <main>
+  <!-- Painel Offline -->
+  <div class="offline-banner">
+    <div class="offline-row">
+      <div>
+        <strong style="font-size:14px;">Armazenamento Offline</strong>
+        <span id="offlineBadge" class="badge">Verificando...</span>
+        <div id="offlineSub" style="font-size:12px; color:var(--muted);"></div>
+      </div>
+      <button class="offline-btn" id="downloadAllBtn">⬇️ Baixar Bíblia Toda</button>
+    </div>
+    <div class="progress-bar" id="progressBar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+  </div>
+
   <div class="tabs">
     <button class="tab-btn active" data-tab="reader">Leitura</button>
     <button class="tab-btn" data-tab="saved">Marcações & Notas (<span id="savedCount">0</span>)</button>
@@ -160,11 +197,11 @@
 </div>
 
 <script>
-  // 1. Configuração PWA Inline (Manifest + Service Worker)
+  // 1. Manifest PWA Inline + Service Worker para cache do app
   const manifestData = {
-    name: "Bíblia & Notas PWA",
-    short_name: "BíbliaNotas",
-    start_url: ".",
+    name: "Bíblia & Notas Offline",
+    short_name: "BíbliaOffline",
+    start_url: "./",
     display: "standalone",
     background_color: "#0f172a",
     theme_color: "#1e293b",
@@ -181,12 +218,20 @@
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const swCode = `
-      const CACHE = 'biblia-pwa-v1';
+      const CACHE = 'biblia-shell-v2';
+      self.addEventListener('install', e => {
+        self.skipWaiting();
+        e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./'])));
+      });
+      self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
       self.addEventListener('fetch', e => {
+        if (e.request.method !== 'GET') return;
         e.respondWith(
           caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
-            const clone = res.clone();
-            caches.open(CACHE).then(c => c.put(e.request, clone));
+            if (res.ok && e.request.url.startsWith(self.location.origin)) {
+              const clone = res.clone();
+              caches.open(CACHE).then(c => c.put(e.request, clone));
+            }
             return res;
           }).catch(() => cached))
         );
@@ -196,25 +241,182 @@
     navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
   }
 
-  // 2. Lista de Livros (Nomes compatíveis com bible-api.com em PT)
+  // 2. Mapeamento dos 66 livros (Nome PT -> Slug inglês para bible-api.com + total de capítulos)
   const BOOKS = [
-    ["Gênesis",50],["Êxodo",40],["Levítico",27],["Números",36],["Deuteronômio",34],
-    ["Josué",24],["Juízes",21],["Rute",4],["1 Samuel",31],["2 Samuel",24],
-    ["1 Reis",22],["2 Reis",25],["1 Crônicas",29],["2 Crônicas",36],["Esdras",10],
-    ["Neemias",13],["Ester",10],["Jó",42],["Salmos",150],["Provérbios",31],
-    ["Eclesiastes",12],["Cânticos",8],["Isaías",66],["Jeremias",52],["Lamentações",5],
-    ["Ezequiel",48],["Daniel",12],["Oseias",14],["Joel",3],["Amós",9],
-    ["Obadias",1],["Jonas",4],["Miqueias",7],["Naum",3],["Habacuque",3],
-    ["Sofonias",3],["Ageu",2],["Zacarias",14],["Malaquias",4],
-    ["Mateus",28],["Marcos",16],["Lucas",24],["João",21],["Atos",28],
-    ["Romanos",16],["1 Coríntios",16],["2 Coríntios",13],["Gálatas",6],["Efésios",6],
-    ["Filipenses",4],["Colossenses",4],["1 Tessalonicenses",5],["2 Tessalonicenses",3],
-    ["1 Timóteo",6],["2 Timóteo",4],["Tito",3],["Filemom",1],["Hebreus",13],
-    ["Tiago",5],["1 Pedro",5],["2 Pedro",3],["1 João",5],["2 João",1],
-    ["3 João",1],["Judas",1],["Apocalipse",22]
+    ["Gênesis", "genesis", 50], ["Êxodo", "exodus", 40], ["Levítico", "leviticus", 27],
+    ["Números", "numbers", 36], ["Deuteronômio", "deuteronomy", 34], ["Josué", "joshua", 24],
+    ["Juízes", "judges", 21], ["Rute", "ruth", 4], ["1 Samuel", "1samuel", 31],
+    ["2 Samuel", "2samuel", 24], ["1 Reis", "1kings", 22], ["2 Reis", "2kings", 25],
+    ["1 Crônicas", "1chronicles", 29], ["2 Crônicas", "2chronicles", 36], ["Esdras", "ezra", 10],
+    ["Neemias", "nehemiah", 13], ["Ester", "esther", 10], ["Jó", "job", 42],
+    ["Salmos", "psalms", 150], ["Provérbios", "proverbs", 31], ["Eclesiastes", "ecclesiastes", 12],
+    ["Cânticos", "songofsolomon", 8], ["Isaías", "isaiah", 66], ["Jeremias", "jeremiah", 52],
+    ["Lamentações", "lamentations", 5], ["Ezequiel", "ezekiel", 48], ["Daniel", "daniel", 12],
+    ["Oseias", "hosea", 14], ["Joel", "joel", 3], ["Amós", "amos", 9],
+    ["Obadias", "obadiah", 1], ["Jonas", "jonah", 4], ["Miqueias", "micah", 7],
+    ["Naum", "nahum", 3], ["Habacuque", "habakkuk", 3], ["Sofonias", "zephaniah", 3],
+    ["Ageu", "haggai", 2], ["Zacarias", "zechariah", 14], ["Malaquias", "malachi", 4],
+    ["Mateus", "matthew", 28], ["Marcos", "mark", 16], ["Lucas", "luke", 24],
+    ["João", "john", 21], ["Atos", "acts", 28], ["Romanos", "romans", 16],
+    ["1 Coríntios", "1corinthians", 16], ["2 Coríntios", "2corinthians", 13], ["Gálatas", "galatians", 6],
+    ["Efésios", "ephesians", 6], ["Filipenses", "philippians", 4], ["Colossenses", "colossians", 4],
+    ["1 Tessalonicenses", "1thessalonians", 5], ["2 Tessalonicenses", "2thessalonians", 3],
+    ["1 Timóteo", "1timothy", 6], ["2 Timóteo", "2timothy", 4], ["Tito", "titus", 3],
+    ["Filemom", "philemon", 1], ["Hebreus", "hebrews", 13], ["Tiago", "james", 5],
+    ["1 Pedro", "1peter", 5], ["2 Pedro", "2peter", 3], ["1 João", "1john", 5],
+    ["2 João", "2john", 1], ["3 João", "3john", 1], ["Judas", "jude", 1],
+    ["Apocalipse", "revelation", 22]
   ];
+  const TOTAL_CHAPTERS = BOOKS.reduce((acc, b) => acc + b[2], 0); // 1189 capítulos
 
-  // 3. Estado e Persistência
+  // 3. Banco Local IndexedDB para armazenar a Bíblia inteira offline
+  const DB_NAME = 'BibliaOfflineDB';
+  const STORE_CHAPTERS = 'chapters';
+
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = e => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_CHAPTERS)) {
+          db.createObjectStore(STORE_CHAPTERS, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function getCachedChapter(id) {
+    const db = await openDB();
+    return new Promise(resolve => {
+      const tx = db.transaction(STORE_CHAPTERS, 'readonly');
+      const req = tx.objectStore(STORE_CHAPTERS).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  }
+
+  async function saveCachedChapter(id, verses) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_CHAPTERS, 'readwrite');
+      tx.objectStore(STORE_CHAPTERS).put({ id, verses });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function countCachedChapters() {
+    const db = await openDB();
+    return new Promise(resolve => {
+      const tx = db.transaction(STORE_CHAPTERS, 'readonly');
+      const req = tx.objectStore(STORE_CHAPTERS).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    });
+  }
+
+  // 4. Fetch resiliente (tenta bible-api.com com slug em inglês + tradução almeida, e fallback GitHub JSON)
+  let fullBibleJsonCache = null;
+
+  async function fetchChapterFromNetwork(bookPt, slugEn, chapter) {
+    // Tentativa 1: bible-api.com (endpoint correto: /<slug>+<cap>?translation=almeida)
+    try {
+      const res = await fetch(`https://bible-api.com/${slugEn}+${chapter}?translation=almeida`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && Array.isArray(data.verses) && data.verses.length) {
+          return data.verses.map(v => ({ verse: v.verse, text: v.text.trim() }));
+        }
+      }
+    } catch (_) {}
+
+    // Tentativa 2: Fallback para JSON público da Bíblia Almeida (ACF) hospedado via CDN
+    if (!fullBibleJsonCache) {
+      const res = await fetch('https://raw.githubusercontent.com/thiagobodruk/bible/master/json/pt_acf.json');
+      if (!res.ok) throw new Error('Falha nas fontes da Bíblia');
+      fullBibleJsonCache = await res.json();
+    }
+    const bookIndex = BOOKS.findIndex(b => b[0] === bookPt);
+    const chapVerses = fullBibleJsonCache[bookIndex]?.chapters?.[chapter - 1];
+    if (!chapVerses) throw new Error('Capítulo não encontrado');
+    return chapVerses.map((text, idx) => ({ verse: idx + 1, text: text.trim() }));
+  }
+
+  // 5. Baixar a Bíblia inteira de uma vez (via JSON completo rápido -> grava tudo no IndexedDB)
+  const downloadAllBtn = document.getElementById('downloadAllBtn');
+  const progressBar = document.getElementById('progressBar');
+  const progressFill = document.getElementById('progressFill');
+  const offlineBadge = document.getElementById('offlineBadge');
+  const offlineSub = document.getElementById('offlineSub');
+
+  async function updateOfflineStatus() {
+    const count = await countCachedChapters();
+    if (count >= TOTAL_CHAPTERS) {
+      offlineBadge.textContent = '100% Offline Pronto';
+      offlineBadge.className = 'badge ready';
+      offlineSub.textContent = `${count} de ${TOTAL_CHAPTERS} capítulos salvos no aparelho.`;
+      downloadAllBtn.textContent = '✅ Bíblia Salva';
+    } else {
+      offlineBadge.textContent = count > 0 ? 'Parcial' : 'Apenas Online';
+      offlineBadge.className = 'badge';
+      offlineSub.textContent = `${count} de ${TOTAL_CHAPTERS} capítulos salvos localmente.`;
+      downloadAllBtn.textContent = '⬇️ Baixar Bíblia Toda';
+    }
+  }
+
+  downloadAllBtn.addEventListener('click', async () => {
+    downloadAllBtn.disabled = true;
+    progressBar.style.display = 'block';
+    progressFill.style.width = '5%';
+    offlineSub.textContent = 'Baixando arquivo completo da Bíblia (Almeida)...';
+
+    try {
+      // Baixa o JSON estruturado da Bíblia completa em PT-BR (~4MB) de uma só vez (muito mais rápido que 1189 requisições)
+      const res = await fetch('https://raw.githubusercontent.com/thiagobodruk/bible/master/json/pt_acf.json');
+      if (!res.ok) throw new Error('Erro ao baixar pacote offline');
+      const bibleData = await res.json();
+      fullBibleJsonCache = bibleData;
+
+      const db = await openDB();
+      let savedCount = 0;
+
+      for (let bIdx = 0; bIdx < BOOKS.length; bIdx++) {
+        const [bookName] = BOOKS[bIdx];
+        const chapters = bibleData[bIdx]?.chapters || [];
+
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(STORE_CHAPTERS, 'readwrite');
+          const store = tx.objectStore(STORE_CHAPTERS);
+
+          chapters.forEach((versesArr, cIdx) => {
+            const chapNum = cIdx + 1;
+            const formatted = versesArr.map((t, vIdx) => ({ verse: vIdx + 1, text: t.trim() }));
+            store.put({ id: `${bookName}|${chapNum}`, verses: formatted });
+            savedCount++;
+          });
+
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+
+        const pct = Math.min(100, Math.round((savedCount / TOTAL_CHAPTERS) * 100));
+        progressFill.style.width = pct + '%';
+        offlineSub.textContent = `Salvando no banco offline: ${savedCount} / ${TOTAL_CHAPTERS} capítulos (${pct}%)...`;
+      }
+
+      await updateOfflineStatus();
+      loadChapter(bookSelect.value, chapterInput.value);
+    } catch (err) {
+      offlineSub.textContent = 'Erro ao baixar: verifique se está conectado à internet e tente novamente.';
+    } finally {
+      downloadAllBtn.disabled = false;
+      setTimeout(() => { progressBar.style.display = 'none'; }, 1500);
+    }
+  });
+
+  // 6. Estado de Anotações & Interface
   const STORAGE_KEY = 'biblia_pwa_annotations';
   let annotations = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
   let currentVerseData = null;
@@ -225,7 +427,7 @@
   const versesContainer = document.getElementById('versesContainer');
   const chapterTitle = document.getElementById('chapterTitle');
 
-  BOOKS.forEach(([name, max]) => {
+  BOOKS.forEach(([name, slug, max]) => {
     const opt = document.createElement('option');
     opt.value = name;
     opt.textContent = name;
@@ -233,7 +435,6 @@
     bookSelect.appendChild(opt);
   });
 
-  // Carrega último estado ou padrão (João 1)
   const lastPos = JSON.parse(localStorage.getItem('biblia_last_pos') || '{"book":"João","chap":1}');
   bookSelect.value = lastPos.book;
   chapterInput.value = lastPos.chap;
@@ -247,27 +448,38 @@
     document.getElementById('savedCount').textContent = Object.keys(annotations).length;
   }
 
-  // 4. Busca na API (bible-api.com - Tradução Almeida)
   async function loadChapter(book, chapter) {
     const bookInfo = BOOKS.find(b => b[0] === book);
-    if (bookInfo) {
-      chapter = Math.max(1, Math.min(bookInfo[1], parseInt(chapter) || 1));
-      chapterInput.value = chapter;
-      chapterInput.max = bookInfo[1];
-    }
+    if (!bookInfo) return;
+
+    chapter = Math.max(1, Math.min(bookInfo[2], parseInt(chapter) || 1));
+    chapterInput.value = chapter;
+    chapterInput.max = bookInfo[2];
 
     localStorage.setItem('biblia_last_pos', JSON.stringify({ book, chap: chapter }));
     chapterTitle.textContent = `${book} ${chapter}`;
-    versesContainer.innerHTML = '<div class="status">Carregando texto...</div>';
 
+    const cacheId = `${book}|${chapter}`;
+    // 1º Tenta ler direto do IndexedDB (funciona 100% offline e instantâneo)
+    const cached = await getCachedChapter(cacheId);
+    if (cached && cached.verses) {
+      renderVerses(book, chapter, cached.verses);
+      return;
+    }
+
+    // 2º Se não estiver no IndexedDB ainda, busca na rede e salva
+    versesContainer.innerHTML = '<div class="status">Carregando capítulo...</div>';
     try {
-      const query = encodeURIComponent(`${book} ${chapter}`);
-      const res = await fetch(`https://bible-api.com/${query}?translation=almeida`);
-      if (!res.ok) throw new Error('Erro na API');
-      const data = await res.json();
-      renderVerses(book, chapter, data.verses);
+      const verses = await fetchChapterFromNetwork(book, bookInfo[1], chapter);
+      await saveCachedChapter(cacheId, verses);
+      renderVerses(book, chapter, verses);
+      updateOfflineStatus();
     } catch (err) {
-      versesContainer.innerHTML = '<div class="status">Não foi possível carregar este capítulo. Verifique sua conexão.</div>';
+      versesContainer.innerHTML = `
+        <div class="status">
+          Não foi possível carregar este capítulo.<br>
+          <small>Se estiver offline, clique em <b>"⬇️ Baixar Bíblia Toda"</b> acima quando tiver internet.</small>
+        </div>`;
     }
   }
 
@@ -283,17 +495,17 @@
 
       div.innerHTML = `
         <span class="verse-num">${v.verse}</span>
-        <span>${v.text.trim()}</span>
+        <span>${escapeHtml(v.text)}</span>
         ${saved.note ? '<span class="note-indicator">📝 Nota</span>' : ''}
         ${saved.note ? `<div class="note-preview">${escapeHtml(saved.note)}</div>` : ''}
       `;
 
-      div.addEventListener('click', () => openModal(id, `${book} ${chapter}:${v.verse}`, v.text.trim()));
+      div.addEventListener('click', () => openModal(id, `${book} ${chapter}:${v.verse}`, v.text));
       versesContainer.appendChild(div);
     });
   }
 
-  // 5. Modal de Marcação e Notas
+  // 7. Modal de Marcação e Notas
   const modal = document.getElementById('noteModal');
   const noteInput = document.getElementById('noteInput');
 
@@ -341,7 +553,7 @@
 
   document.getElementById('closeModalBtn').addEventListener('click', () => modal.classList.remove('open'));
 
-  // 6. Aba de Itens Salvos
+  // 8. Aba de Itens Salvos
   function renderSavedList() {
     const container = document.getElementById('savedContainer');
     const entries = Object.entries(annotations);
@@ -353,7 +565,7 @@
     container.innerHTML = entries.map(([id, item]) => `
       <div class="saved-card">
         <div class="saved-card-header">
-          <span>${item.ref}</span>
+          <span>${escapeHtml(item.ref)}</span>
           <span style="font-size:12px; color:var(--muted);">${item.updatedAt || ''}</span>
         </div>
         <p style="font-size:14px; margin-bottom:8px; padding:4px 8px; border-radius:4px; background: var(--hl-${item.color || 'none'})">
@@ -364,7 +576,7 @@
     `).join('');
   }
 
-  // 7. Navegação, Tema e Exportação
+  // 9. Navegação, Tema e Exportação
   document.getElementById('loadBtn').addEventListener('click', () => loadChapter(bookSelect.value, chapterInput.value));
   bookSelect.addEventListener('change', () => { chapterInput.value = 1; loadChapter(bookSelect.value, 1); });
 
@@ -375,7 +587,7 @@
 
   document.getElementById('nextChapBtn').addEventListener('click', () => {
     const c = parseInt(chapterInput.value);
-    const max = BOOKS.find(b => b[0] === bookSelect.value)[1];
+    const max = BOOKS.find(b => b[0] === bookSelect.value)[2];
     if (c < max) loadChapter(bookSelect.value, c + 1);
   });
 
@@ -406,11 +618,12 @@
   });
 
   function escapeHtml(str) {
-    return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    return String(str).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
   }
 
   // Inicialização
   updateSavedCount();
+  updateOfflineStatus();
   loadChapter(lastPos.book, lastPos.chap);
 </script>
 </body>
