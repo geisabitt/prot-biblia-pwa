@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e293b">
+  <title>Bíblia & Notas PWA</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --hl-yellow: #fef08a;
+      --hl-green: #bbf7d0;
+      --hl-blue: #bfdbfe;
+      --hl-pink: #fbcfe8;
+    }
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #334155;
+      --primary: #3b82f6;
+      --hl-yellow: #854d0e;
+      --hl-green: #166534;
+      --hl-blue: #1e40af;
+      --hl-pink: #9d174d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); line-height: 1.6; padding-bottom: 80px; transition: background 0.2s, color 0.2s; }
+    header {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 12px 16px; position: sticky; top: 0; z-index: 10;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+    }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; flex: 1; }
+    select, input, button, textarea {
+      padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 14px;
+    }
+    button { cursor: pointer; font-weight: 500; transition: opacity 0.2s; }
+    button:hover { opacity: 0.85; }
+    button.primary { background: var(--primary); color: #fff; border: none; }
+    main { max-width: 760px; margin: 20px auto; padding: 0 16px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .tab-btn { background: transparent; border: none; color: var(--muted); padding: 6px 12px; }
+    .tab-btn.active { color: var(--primary); font-weight: 700; border-bottom: 2px solid var(--primary); border-radius: 0; }
+    .verse {
+      padding: 10px 12px; border-radius: 8px; margin-bottom: 6px; cursor: pointer;
+      transition: background 0.15s; position: relative;
+    }
+    .verse:hover { background: rgba(100, 116, 139, 0.1); }
+    .verse-num { font-size: 12px; font-weight: 700; color: var(--muted); margin-right: 6px; user-select: none; }
+    .verse[data-color="yellow"] { background: var(--hl-yellow); }
+    .verse[data-color="green"] { background: var(--hl-green); }
+    .verse[data-color="blue"] { background: var(--hl-blue); }
+    .verse[data-color="pink"] { background: var(--hl-pink); }
+    .note-indicator {
+      display: inline-block; margin-left: 8px; font-size: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 1px 6px; border-radius: 12px; color: var(--primary);
+    }
+    .note-preview {
+      margin-top: 6px; font-size: 13px; color: var(--muted);
+      background: var(--surface); padding: 6px 10px; border-left: 3px solid var(--primary);
+      border-radius: 4px;
+    }
+    /* Modal de Ação */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface); padding: 20px; border-radius: 12px;
+      width: 100%; max-width: 480px; border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .color-picker { display: flex; gap: 10px; align-items: center; }
+    .swatch {
+      width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer;
+    }
+    .swatch.selected { border-color: var(--text); transform: scale(1.1); }
+    textarea { width: 100%; min-height: 100px; resize: vertical; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .saved-card {
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 14px; border-radius: 10px; margin-bottom: 12px;
+    }
+    .saved-card-header { display: flex; justify-content: space-between; font-weight: 700; font-size: 14px; margin-bottom: 6px; color: var(--primary); }
+    .status { text-align: center; color: var(--muted); padding: 40px 0; }
+    .nav-footer { display: flex; justify-content: space-between; margin-top: 24px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="controls">
+    <select id="bookSelect" aria-label="Livro"></select>
+    <input type="number" id="chapterInput" min="1" value="1" style="width: 75px;" aria-label="Capítulo">
+    <button class="primary" id="loadBtn">Ler</button>
+  </div>
+  <div style="display:flex; gap:6px;">
+    <button id="exportBtn" title="Exportar backup JSON">💾</button>
+    <button id="themeBtn" title="Alternar tema">🌓</button>
+  </div>
+</header>
+
+<main>
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="reader">Leitura</button>
+    <button class="tab-btn" data-tab="saved">Marcações & Notas (<span id="savedCount">0</span>)</button>
+  </div>
+
+  <section id="readerTab">
+    <h2 id="chapterTitle" style="margin-bottom: 16px;"></h2>
+    <div id="versesContainer"></div>
+    <div class="nav-footer">
+      <button id="prevChapBtn">← Anterior</button>
+      <button id="nextChapBtn">Próximo →</button>
+    </div>
+  </section>
+
+  <section id="savedTab" style="display: none;">
+    <div id="savedContainer"></div>
+  </section>
+</main>
+
+<!-- Modal para Destaque e Nota -->
+<div class="modal-backdrop" id="noteModal">
+  <div class="modal">
+    <strong id="modalVerseRef"></strong>
+    <p id="modalVerseText" style="font-size: 13px; color: var(--muted); max-height: 80px; overflow-y: auto;"></p>
+    
+    <div>
+      <label style="font-size: 12px; color: var(--muted); display:block; margin-bottom:6px;">Cor de destaque:</label>
+      <div class="color-picker" id="colorPicker">
+        <div class="swatch" data-color="" style="background: var(--bg);" title="Sem cor">✕</div>
+        <div class="swatch" data-color="yellow" style="background: var(--hl-yellow);"></div>
+        <div class="swatch" data-color="green" style="background: var(--hl-green);"></div>
+        <div class="swatch" data-color="blue" style="background: var(--hl-blue);"></div>
+        <div class="swatch" data-color="pink" style="background: var(--hl-pink);"></div>
+      </div>
+    </div>
+
+    <div>
+      <label for="noteInput" style="font-size: 12px; color: var(--muted); display:block; margin-bottom:6px;">Sua anotação:</label>
+      <textarea id="noteInput" placeholder="Escreva sua reflexão ou estudo sobre este versículo..."></textarea>
+    </div>
+
+    <div class="modal-actions">
+      <button id="closeModalBtn">Cancelar</button>
+      <button class="primary" id="saveNoteBtn">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 1. Configuração PWA Inline (Manifest + Service Worker)
+  const manifestData = {
+    name: "Bíblia & Notas PWA",
+    short_name: "BíbliaNotas",
+    start_url: ".",
+    display: "standalone",
+    background_color: "#0f172a",
+    theme_color: "#1e293b",
+    icons: [{
+      src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%232563eb'/><text x='50' y='68' font-size='55' text-anchor='middle' fill='white'>📖</text></svg>",
+      sizes: "192x192",
+      type: "image/svg+xml"
+    }]
+  };
+  const manifestLink = document.createElement('link');
+  manifestLink.rel = 'manifest';
+  manifestLink.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifestData));
+  document.head.appendChild(manifestLink);
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const swCode = `
+      const CACHE = 'biblia-pwa-v1';
+      self.addEventListener('fetch', e => {
+        e.respondWith(
+          caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
+            const clone = res.clone();
+            caches.open(CACHE).then(c => c.put(e.request, clone));
+            return res;
+          }).catch(() => cached))
+        );
+      });
+    `;
+    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+    navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+  }
+
+  // 2. Lista de Livros (Nomes compatíveis com bible-api.com em PT)
+  const BOOKS = [
+    ["Gênesis",50],["Êxodo",40],["Levítico",27],["Números",36],["Deuteronômio",34],
+    ["Josué",24],["Juízes",21],["Rute",4],["1 Samuel",31],["2 Samuel",24],
+    ["1 Reis",22],["2 Reis",25],["1 Crônicas",29],["2 Crônicas",36],["Esdras",10],
+    ["Neemias",13],["Ester",10],["Jó",42],["Salmos",150],["Provérbios",31],
+    ["Eclesiastes",12],["Cânticos",8],["Isaías",66],["Jeremias",52],["Lamentações",5],
+    ["Ezequiel",48],["Daniel",12],["Oseias",14],["Joel",3],["Amós",9],
+    ["Obadias",1],["Jonas",4],["Miqueias",7],["Naum",3],["Habacuque",3],
+    ["Sofonias",3],["Ageu",2],["Zacarias",14],["Malaquias",4],
+    ["Mateus",28],["Marcos",16],["Lucas",24],["João",21],["Atos",28],
+    ["Romanos",16],["1 Coríntios",16],["2 Coríntios",13],["Gálatas",6],["Efésios",6],
+    ["Filipenses",4],["Colossenses",4],["1 Tessalonicenses",5],["2 Tessalonicenses",3],
+    ["1 Timóteo",6],["2 Timóteo",4],["Tito",3],["Filemom",1],["Hebreus",13],
+    ["Tiago",5],["1 Pedro",5],["2 Pedro",3],["1 João",5],["2 João",1],
+    ["3 João",1],["Judas",1],["Apocalipse",22]
+  ];
+
+  // 3. Estado e Persistência
+  const STORAGE_KEY = 'biblia_pwa_annotations';
+  let annotations = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  let currentVerseData = null;
+  let selectedColor = '';
+
+  const bookSelect = document.getElementById('bookSelect');
+  const chapterInput = document.getElementById('chapterInput');
+  const versesContainer = document.getElementById('versesContainer');
+  const chapterTitle = document.getElementById('chapterTitle');
+
+  BOOKS.forEach(([name, max]) => {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    opt.dataset.max = max;
+    bookSelect.appendChild(opt);
+  });
+
+  // Carrega último estado ou padrão (João 1)
+  const lastPos = JSON.parse(localStorage.getItem('biblia_last_pos') || '{"book":"João","chap":1}');
+  bookSelect.value = lastPos.book;
+  chapterInput.value = lastPos.chap;
+
+  function saveAnnotations() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(annotations));
+    updateSavedCount();
+  }
+
+  function updateSavedCount() {
+    document.getElementById('savedCount').textContent = Object.keys(annotations).length;
+  }
+
+  // 4. Busca na API (bible-api.com - Tradução Almeida)
+  async function loadChapter(book, chapter) {
+    const bookInfo = BOOKS.find(b => b[0] === book);
+    if (bookInfo) {
+      chapter = Math.max(1, Math.min(bookInfo[1], parseInt(chapter) || 1));
+      chapterInput.value = chapter;
+      chapterInput.max = bookInfo[1];
+    }
+
+    localStorage.setItem('biblia_last_pos', JSON.stringify({ book, chap: chapter }));
+    chapterTitle.textContent = `${book} ${chapter}`;
+    versesContainer.innerHTML = '<div class="status">Carregando texto...</div>';
+
+    try {
+      const query = encodeURIComponent(`${book} ${chapter}`);
+      const res = await fetch(`https://bible-api.com/${query}?translation=almeida`);
+      if (!res.ok) throw new Error('Erro na API');
+      const data = await res.json();
+      renderVerses(book, chapter, data.verses);
+    } catch (err) {
+      versesContainer.innerHTML = '<div class="status">Não foi possível carregar este capítulo. Verifique sua conexão.</div>';
+    }
+  }
+
+  function renderVerses(book, chapter, verses) {
+    versesContainer.innerHTML = '';
+    verses.forEach(v => {
+      const id = `${book}|${chapter}|${v.verse}`;
+      const saved = annotations[id] || {};
+
+      const div = document.createElement('div');
+      div.className = 'verse';
+      if (saved.color) div.dataset.color = saved.color;
+
+      div.innerHTML = `
+        <span class="verse-num">${v.verse}</span>
+        <span>${v.text.trim()}</span>
+        ${saved.note ? '<span class="note-indicator">📝 Nota</span>' : ''}
+        ${saved.note ? `<div class="note-preview">${escapeHtml(saved.note)}</div>` : ''}
+      `;
+
+      div.addEventListener('click', () => openModal(id, `${book} ${chapter}:${v.verse}`, v.text.trim()));
+      versesContainer.appendChild(div);
+    });
+  }
+
+  // 5. Modal de Marcação e Notas
+  const modal = document.getElementById('noteModal');
+  const noteInput = document.getElementById('noteInput');
+
+  function openModal(id, ref, text) {
+    currentVerseData = { id, ref, text };
+    const saved = annotations[id] || { color: '', note: '' };
+    selectedColor = saved.color || '';
+
+    document.getElementById('modalVerseRef').textContent = ref;
+    document.getElementById('modalVerseText').textContent = text;
+    noteInput.value = saved.note || '';
+
+    document.querySelectorAll('.swatch').forEach(s => {
+      s.classList.toggle('selected', s.dataset.color === selectedColor);
+    });
+
+    modal.classList.add('open');
+  }
+
+  document.getElementById('colorPicker').addEventListener('click', e => {
+    if (!e.target.classList.contains('swatch')) return;
+    selectedColor = e.target.dataset.color;
+    document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
+    e.target.classList.add('selected');
+  });
+
+  document.getElementById('saveNoteBtn').addEventListener('click', () => {
+    const note = noteInput.value.trim();
+    if (!selectedColor && !note) {
+      delete annotations[currentVerseData.id];
+    } else {
+      annotations[currentVerseData.id] = {
+        ref: currentVerseData.ref,
+        text: currentVerseData.text,
+        color: selectedColor,
+        note,
+        updatedAt: new Date().toLocaleDateString('pt-BR')
+      };
+    }
+    saveAnnotations();
+    modal.classList.remove('open');
+    loadChapter(bookSelect.value, chapterInput.value);
+    renderSavedList();
+  });
+
+  document.getElementById('closeModalBtn').addEventListener('click', () => modal.classList.remove('open'));
+
+  // 6. Aba de Itens Salvos
+  function renderSavedList() {
+    const container = document.getElementById('savedContainer');
+    const entries = Object.entries(annotations);
+    if (!entries.length) {
+      container.innerHTML = '<div class="status">Toque em qualquer versículo durante a leitura para destacar ou criar uma nota.</div>';
+      return;
+    }
+
+    container.innerHTML = entries.map(([id, item]) => `
+      <div class="saved-card">
+        <div class="saved-card-header">
+          <span>${item.ref}</span>
+          <span style="font-size:12px; color:var(--muted);">${item.updatedAt || ''}</span>
+        </div>
+        <p style="font-size:14px; margin-bottom:8px; padding:4px 8px; border-radius:4px; background: var(--hl-${item.color || 'none'})">
+          "${escapeHtml(item.text)}"
+        </p>
+        ${item.note ? `<div class="note-preview">${escapeHtml(item.note)}</div>` : ''}
+      </div>
+    `).join('');
+  }
+
+  // 7. Navegação, Tema e Exportação
+  document.getElementById('loadBtn').addEventListener('click', () => loadChapter(bookSelect.value, chapterInput.value));
+  bookSelect.addEventListener('change', () => { chapterInput.value = 1; loadChapter(bookSelect.value, 1); });
+
+  document.getElementById('prevChapBtn').addEventListener('click', () => {
+    const c = parseInt(chapterInput.value);
+    if (c > 1) loadChapter(bookSelect.value, c - 1);
+  });
+
+  document.getElementById('nextChapBtn').addEventListener('click', () => {
+    const c = parseInt(chapterInput.value);
+    const max = BOOKS.find(b => b[0] === bookSelect.value)[1];
+    if (c < max) loadChapter(bookSelect.value, c + 1);
+  });
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const isReader = btn.dataset.tab === 'reader';
+      document.getElementById('readerTab').style.display = isReader ? 'block' : 'none';
+      document.getElementById('savedTab').style.display = isReader ? 'none' : 'block';
+      if (!isReader) renderSavedList();
+    });
+  });
+
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    const isDark = document.body.dataset.theme === 'dark';
+    document.body.dataset.theme = isDark ? '' : 'dark';
+    localStorage.setItem('biblia_theme', document.body.dataset.theme);
+  });
+  if (localStorage.getItem('biblia_theme') === 'dark') document.body.dataset.theme = 'dark';
+
+  document.getElementById('exportBtn').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(annotations, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `notas-biblia-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+  });
+
+  function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  // Inicialização
+  updateSavedCount();
+  loadChapter(lastPos.book, lastPos.chap);
+</script>
+</body>
+</html>
